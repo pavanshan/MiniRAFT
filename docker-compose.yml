@@ -1,0 +1,133 @@
+version: '3.8'
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Distributed Drawing Board — Mini-RAFT Cluster
+#  Services:
+#    gateway   – WebSocket server, proxies strokes to leader
+#    replica1  – RAFT node, port 3001
+#    replica2  – RAFT node, port 3002
+#    replica3  – RAFT node, port 3003
+#
+#  Hot-reload: edit any replica/server.js or gateway/server.js on the HOST
+#  and nodemon inside the container will restart automatically, triggering a
+#  new RAFT election — with zero client disconnection from the gateway.
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Gateway ───────────────────────────────────────────────────────────────
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    container_name: gateway
+    ports:
+      - "4000:4000"          # Browser → WebSocket + HTTP (canvas UI)
+    environment:
+      PORT: "4000"
+      REPLICAS: "http://replica1:3001,http://replica2:3002,http://replica3:3003"
+    volumes:
+      - ./gateway:/app               # Bind-mount for hot-reload
+      - gateway_modules:/app/node_modules   # Preserve container node_modules
+    networks:
+      - raft-net
+    depends_on:
+      - replica1
+      - replica2
+      - replica3
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  # ── Replica 1 ─────────────────────────────────────────────────────────────
+  replica1:
+    build:
+      context: ./replica1
+      dockerfile: Dockerfile
+    container_name: replica1
+    ports:
+      - "3001:3001"          # Exposed for debugging / direct API access
+    environment:
+      NODE_ID: "replica1"
+      PORT: "3001"
+      PEERS: "http://replica2:3002,http://replica3:3003"
+      GATEWAY_URL: "http://gateway:4000"
+    volumes:
+      - ./replica1:/app              # Bind-mount — editing triggers nodemon
+      - replica1_modules:/app/node_modules
+    networks:
+      - raft-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 8s
+
+  # ── Replica 2 ─────────────────────────────────────────────────────────────
+  replica2:
+    build:
+      context: ./replica2
+      dockerfile: Dockerfile
+    container_name: replica2
+    ports:
+      - "3002:3002"
+    environment:
+      NODE_ID: "replica2"
+      PORT: "3002"
+      PEERS: "http://replica1:3001,http://replica3:3003"
+      GATEWAY_URL: "http://gateway:4000"
+    volumes:
+      - ./replica2:/app
+      - replica2_modules:/app/node_modules
+    networks:
+      - raft-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3002/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 8s
+
+  # ── Replica 3 ─────────────────────────────────────────────────────────────
+  replica3:
+    build:
+      context: ./replica3
+      dockerfile: Dockerfile
+    container_name: replica3
+    ports:
+      - "3003:3003"
+    environment:
+      NODE_ID: "replica3"
+      PORT: "3003"
+      PEERS: "http://replica1:3001,http://replica2:3002"
+      GATEWAY_URL: "http://gateway:4000"
+    volumes:
+      - ./replica3:/app
+      - replica3_modules:/app/node_modules
+    networks:
+      - raft-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3003/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 8s
+
+# ─────────────────────────────────────────────────────────────────────────────
+networks:
+  raft-net:
+    driver: bridge
+
+volumes:
+  gateway_modules:
+  replica1_modules:
+  replica2_modules:
+  replica3_modules:
